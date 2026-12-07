@@ -5,7 +5,14 @@ export async function POST(req: NextRequest) {
   try {
     const { subscriptionId, newPriceLookupKey } = await req.json();
 
-    const priceId = process.env[newPriceLookupKey.toUpperCase()];
+    // Resolve the alias through a fixed allowlist so a request cannot name an
+  // arbitrary environment variable (for example STRIPE_SECRET_KEY).
+  const PRICE_ALIASES = ['BASIC', 'PREMIUM'];
+  const alias = String(newPriceLookupKey || '').toUpperCase();
+  const priceId = PRICE_ALIASES.includes(alias) ? process.env[alias] : undefined;
+  if (!priceId) {
+    return NextResponse.json({ error: { message: 'Unknown price alias' } }, { status: 400 });
+  }
 
     if (!priceId) {
       return NextResponse.json(

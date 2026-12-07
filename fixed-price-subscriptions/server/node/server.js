@@ -66,6 +66,15 @@ app.get('/', (req, res) => {
   res.sendFile(path);
 });
 
+// The front end sends the name of a price alias, not a price ID. Resolve it
+// through a fixed allowlist so a request cannot name an arbitrary environment
+// variable (for example STRIPE_SECRET_KEY) and have its value used or echoed.
+const PRICE_ALIASES = ['BASIC', 'PREMIUM'];
+const priceFromLookupKey = (lookupKey) => {
+  const alias = String(lookupKey || '').toUpperCase();
+  return PRICE_ALIASES.includes(alias) ? process.env[alias] : undefined;
+};
+
 app.get('/config', async (req, res) => {
   const prices = await stripe.prices.list({
     lookup_keys: ['sample_basic', 'sample_premium'],
@@ -120,7 +129,10 @@ app.post('/create-subscription', async (req, res) => {
 
 app.get('/invoice-preview', async (req, res) => {
   const customerId = req.cookies['customer'];
-  const priceId = process.env[req.query.newPriceLookupKey.toUpperCase()];
+  const priceId = priceFromLookupKey(req.query.newPriceLookupKey);
+  if (!priceId) {
+    return res.status(400).send({ error: { message: 'Unknown price alias' } });
+  }
 
   const subscription = await stripe.subscriptions.retrieve(
     req.query.subscriptionId
@@ -152,6 +164,10 @@ app.post('/cancel-subscription', async (req, res) => {
 });
 
 app.post('/update-subscription', async (req, res) => {
+  const priceId = priceFromLookupKey(req.body.newPriceLookupKey);
+  if (!priceId) {
+    return res.status(400).send({ error: { message: 'Unknown price alias' } });
+  }
   try {
     const subscription = await stripe.subscriptions.retrieve(
       req.body.subscriptionId
@@ -160,7 +176,7 @@ app.post('/update-subscription', async (req, res) => {
       req.body.subscriptionId, {
         items: [{
           id: subscription.items.data[0].id,
-          price: process.env[req.body.newPriceLookupKey.toUpperCase()],
+          price: priceId,
         }],
       }
     );

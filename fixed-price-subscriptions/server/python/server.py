@@ -13,6 +13,17 @@ from dotenv import load_dotenv, find_dotenv
 load_dotenv(find_dotenv())
 
 # For sample support and debugging, not required for production:
+# The front end sends the name of a price alias, not a price ID. Resolve it
+# through a fixed allowlist so a request cannot name an arbitrary environment
+# variable (for example STRIPE_SECRET_KEY) and have its value used or echoed.
+PRICE_ALIASES = ('BASIC', 'PREMIUM')
+
+
+def price_from_lookup_key(lookup_key):
+    alias = str(lookup_key or '').upper()
+    return os.getenv(alias) if alias in PRICE_ALIASES else None
+
+
 stripe.set_app_info(
     'stripe-samples/subscription-use-cases/fixed-price',
     version='0.0.1',
@@ -172,6 +183,9 @@ def preview_invoice():
 @app.route('/update-subscription', methods=['POST'])
 def update_subscription():
     data = json.loads(request.data)
+    price_id = price_from_lookup_key(data['newPriceLookupKey'])
+    if not price_id:
+        return jsonify({'error': {'message': 'Unknown price alias'}}), 400
     try:
         subscription = stripe.Subscription.retrieve(data['subscriptionId'])
 
@@ -179,7 +193,7 @@ def update_subscription():
             data['subscriptionId'],
             items=[{
                 'id': subscription['items']['data'][0].id,
-                'price': os.getenv(data['newPriceLookupKey'].upper()),
+                'price': price_id,
             }]
         )
         return jsonify(update_subscription)
