@@ -10,6 +10,16 @@ Dotenv.load
 ConfigHelper.check_env!
 
 # For sample support and debugging, not required for production:
+# The front end sends the name of a price alias, not a price ID. Resolve it
+# through a fixed allowlist so a request cannot name an arbitrary environment
+# variable (for example STRIPE_SECRET_KEY) and have its value used or echoed.
+PRICE_ALIASES = %w[BASIC PREMIUM].freeze
+
+def price_from_lookup_key(lookup_key)
+  alias_name = lookup_key.to_s.upcase
+  PRICE_ALIASES.include?(alias_name) ? ENV[alias_name] : nil
+end
+
 Stripe.set_app_info(
   'stripe-samples/subscription-use-cases/fixed-price',
   version: '0.0.2',
@@ -145,7 +155,7 @@ post '/update-subscription' do
     data['subscriptionId'],
     items: [{
       id: subscription.items.data[0].id,
-      price: ENV[data['newPriceLookupKey'].upcase]
+      price: price_from_lookup_key(data['newPriceLookupKey'])
     }]
   )
 
@@ -167,7 +177,7 @@ get '/invoice-preview' do
     subscription: params['subscriptionId'],
     subscription_items: [{
       id: subscription.items.data[0].id,
-      price: ENV[params['newPriceLookupKey'].upcase],
+      price: price_from_lookup_key(params['newPriceLookupKey']),
     }]
   )
 

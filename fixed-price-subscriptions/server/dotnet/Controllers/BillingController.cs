@@ -13,6 +13,19 @@ namespace dotnet.Controllers
 {
     public class BillingController : Controller
     {
+        // The front end sends the name of a price alias, not a price ID. Resolve it
+        // through a fixed allowlist so a request cannot name an arbitrary environment
+        // variable (for example STRIPE_SECRET_KEY) and have its value used or echoed.
+        private static readonly string[] PriceAliases = { "BASIC", "PREMIUM" };
+
+        private static string PriceFromLookupKey(string lookupKey)
+        {
+            var alias = (lookupKey ?? string.Empty).ToUpperInvariant();
+            return Array.IndexOf(PriceAliases, alias) >= 0
+                ? Environment.GetEnvironmentVariable(alias)
+                : null;
+        }
+
         private readonly IOptions<StripeOptions> options;
 
         public BillingController(IOptions<StripeOptions> options)
@@ -125,7 +138,7 @@ namespace dotnet.Controllers
                         new InvoiceSubscriptionDetailsItemOptions
                         {
                             Id = subscription.Items.Data[0].Id,
-                            Price = Environment.GetEnvironmentVariable(newPriceLookupKey.ToUpper()),
+                            Price = PriceFromLookupKey(newPriceLookupKey),
                         },
                     }
                 }
@@ -161,7 +174,7 @@ namespace dotnet.Controllers
                     new SubscriptionItemOptions
                     {
                         Id = subscription.Items.Data[0].Id,
-                        Price = Environment.GetEnvironmentVariable(req.NewPrice.ToUpper()),
+                        Price = PriceFromLookupKey(req.NewPrice),
                     }
                 }
             };

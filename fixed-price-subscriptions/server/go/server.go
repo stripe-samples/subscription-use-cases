@@ -54,6 +54,20 @@ func main() {
 	log.Fatal(http.ListenAndServe(addr, nil))
 }
 
+// priceAliases are the only environment variables a request may resolve. The
+// front end sends the name of a price alias, not a price ID, so without this
+// allowlist a request could name an arbitrary variable (for example
+// STRIPE_SECRET_KEY) and have its value used or echoed.
+var priceAliases = map[string]bool{"BASIC": true, "PREMIUM": true}
+
+func priceFromLookupKey(lookupKey string) string {
+	alias := strings.ToUpper(lookupKey)
+	if !priceAliases[alias] {
+		return ""
+	}
+	return os.Getenv(alias)
+}
+
 func handleConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -218,7 +232,11 @@ func handleInvoicePreview(w http.ResponseWriter, r *http.Request) {
 
 	query := r.URL.Query()
 	subscriptionID := query.Get("subscriptionId")
-	newPriceLookupKey := strings.ToUpper(query.Get("newPriceLookupKey"))
+	newPriceID := priceFromLookupKey(query.Get("newPriceLookupKey"))
+	if newPriceID == "" {
+		http.Error(w, "Unknown price alias", http.StatusBadRequest)
+		return
+	}
 
 	s, err := subscription.Get(subscriptionID, nil)
 	if err != nil {
@@ -232,7 +250,7 @@ func handleInvoicePreview(w http.ResponseWriter, r *http.Request) {
 		SubscriptionDetails: &stripe.InvoiceCreatePreviewSubscriptionDetailsParams{
 			Items: []*stripe.InvoiceCreatePreviewSubscriptionDetailsItemParams{{
 				ID:    stripe.String(s.Items.Data[0].ID),
-				Price: stripe.String(os.Getenv(newPriceLookupKey)),
+				Price: stripe.String(newPriceID),
 			}},
 		},
 	}
@@ -270,7 +288,11 @@ func handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 
 	// This is the ID of the Stripe Price object to which the subscription
 	// will be upgraded or downgraded.
-	newPriceID := os.Getenv(strings.ToUpper(req.NewPriceLookupKey))
+	newPriceID := priceFromLookupKey(req.NewPriceLookupKey)
+	if newPriceID == "" {
+		http.Error(w, "Unknown price alias", http.StatusBadRequest)
+		return
+	}
 
 	// Fetch the subscription to access the related subscription item's ID
 	// that will be updated. In practice, you might want to store the
