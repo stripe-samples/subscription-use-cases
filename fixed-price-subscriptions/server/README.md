@@ -7,7 +7,7 @@ Pick the language you are most comfortable with and follow the instructions in t
 
 - [Java (Spark)](java/README.md)
 - [JavaScript (Node)](node/README.md)
-- [PHP (Slim)](php/README.md)
+- [PHP (Slim)](php-slim/README.md)
 - [Python (Flask)](python/README.md)
 - [Ruby (Sinatra)](ruby/README.md)
 - [Go](go/README.md)
