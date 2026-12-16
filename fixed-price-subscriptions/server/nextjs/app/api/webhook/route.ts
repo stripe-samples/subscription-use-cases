@@ -21,42 +21,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
 
-  // Extract the object from the event.
-  const dataObject = event.data.object as Stripe.Invoice | Stripe.Subscription;
-
   // Handle the event
   // Review important events for Billing webhooks
   // https://stripe.com/docs/billing/webhooks
   switch (event.type) {
-    case "invoice.payment_succeeded":
-      const invoice = dataObject as Stripe.Invoice;
-      if (invoice.billing_reason === "subscription_create") {
-        // The subscription automatically activates after successful payment
-        // Set the payment method used to pay the first invoice
-        // as the default payment method for that subscription
-        const subscriptionId = invoice.subscription as string;
-        const paymentIntentId = invoice.payment_intent as string;
-
-        // Retrieve the payment intent used to pay the subscription
-        const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
-
-        try {
-          await stripe.subscriptions.update(subscriptionId, {
-            default_payment_method: paymentIntent.payment_method as string,
-          });
-
-          console.log(
-            "Default payment method set for subscription: " +
-              paymentIntent.payment_method
-          );
-        } catch (err) {
-          console.log(err);
-          console.log(
-            `Failed to update the default payment method for subscription: ${subscriptionId}`
-          );
-        }
-      }
-      break;
     case "invoice.payment_failed":
       // If the payment fails or the customer does not have a valid payment method,
       // an invoice.payment_failed event is sent, the subscription becomes past_due.

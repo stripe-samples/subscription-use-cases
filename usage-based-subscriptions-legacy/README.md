@@ -54,13 +54,13 @@ git clone git@github.com:stripe-samples/subscription-use-cases.git
 Change into this directory to start configuring the sample:
 
 ```
-cd subscription-uses-cases/usage-based-subscriptions
+cd subscription-use-cases/usage-based-subscriptions-legacy
 ```
 
 Copy the `.env.example` file into a file named `.env` in the folder of the server you want to use. For example:
 
 ```
-cp .env.example server/node/.env
+cp ../.env.example server/node/.env
 ```
 
 You will need a Stripe account in order to run the demo. Once you set up your account, go to the Stripe [developer dashboard](https://stripe.com/docs/development/quickstart#api-keys) to find your API keys.
@@ -70,13 +70,23 @@ STRIPE_PUBLISHABLE_KEY=<replace-with-your-publishable-key>
 STRIPE_SECRET_KEY=<replace-with-your-secret-key>
 ```
 
-`STATIC_DIR` tells the server where the client files are located and does not need to be modified unless you move the server files.
+`STATIC_DIR` tells the server where the client files are located and should be set to `../../client` for the servers in this example.
 
-**2. Create Products and Prices on Stripe**
+**2. Create a meter and prices on Stripe**
 
-This sample requires a [Price](https://stripe.com/docs/api/prices) ID to create the subscription. Products and Prices are objects on Stripe that you use to model a subscription.
+This older sample keeps its original signup flow but reports usage through [Billing meter events](https://docs.stripe.com/billing/subscriptions/usage-based/recording-usage). The legacy usage-records API was removed in Basil.
 
-You can create Products and Plans [in the Dashboard](https://dashboard.stripe.com/products) or with the [API](https://stripe.com/docs/api/prices/create). Create a Price to run this sample and add it to your `.env`.
+In your Stripe sandbox, [create a billing meter](https://docs.stripe.com/billing/subscriptions/usage-based/meters/configure) with **sum** aggregation and the default payload fields (`stripe_customer_id` and `value`). Create two monthly metered prices that use that meter. Set `BASIC` and `PREMIUM` in the server's `.env` to those price IDs. Existing legacy prices must be [migrated to meters](https://docs.stripe.com/billing/subscriptions/usage-based-legacy/migration-guide); changing an API version does not migrate them.
+
+After subscribing a test customer, configure the standalone usage reporter with these values:
+
+```dotenv
+STRIPE_CUSTOMER_ID=cus_...
+METER_EVENT_NAME=your_meter_event_name
+USAGE_EVENT_ID=your_unique_measurement_id
+```
+
+Run the reporter for your server language (for example, `python report_usage.py` from `server/python`). The example reports 100 units. For a sum meter, report the usage **during** each interval, rather than a cumulative counter. Reuse the interval’s identifier on retry. Stripe [enforces identifier uniqueness](https://docs.stripe.com/api/billing/meter-event/create) for at least 24 hours; persist completed measurements to prevent sending them again after that window. Stripe aggregates meter events asynchronously.
 
 **3. Follow the server instructions on how to run:**
 

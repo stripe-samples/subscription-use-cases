@@ -22,7 +22,7 @@ import com.stripe.param.CustomerCreateParams;
 import com.stripe.param.CustomerUpdateParams;
 import com.stripe.param.InvoiceCreateParams;
 import com.stripe.param.InvoiceRetrieveParams;
-import com.stripe.param.InvoiceUpcomingParams;
+import com.stripe.param.InvoiceCreatePreviewParams;
 import com.stripe.param.PaymentMethodAttachParams;
 import com.stripe.param.SubscriptionCreateParams;
 import com.stripe.param.SubscriptionUpdateParams;
@@ -265,17 +265,18 @@ public class Server {
         );
         Customer customer = Customer.retrieve(postBody.getCustomerId());
 
+        String attachedPaymentMethodId;
         try {
           // Set the default payment method on the customer
           PaymentMethod pm = PaymentMethod.retrieve(
             postBody.getPaymentMethodId()
           );
-          pm.attach(
+          attachedPaymentMethodId = pm.attach(
             PaymentMethodAttachParams
               .builder()
               .setCustomer(customer.getId())
               .build()
-          );
+          ).getId();
         } catch (CardException e) {
           // Since it's a decline, CardException will be caught
           Map<String, String> responseErrorMessage = new HashMap<>();
@@ -291,7 +292,7 @@ public class Server {
           .setInvoiceSettings(
             CustomerUpdateParams
               .InvoiceSettings.builder()
-              .setDefaultPaymentMethod(postBody.getPaymentMethodId())
+              .setDefaultPaymentMethod(attachedPaymentMethodId)
               .build()
           )
           .build();
@@ -308,7 +309,7 @@ public class Server {
               .build()
           )
           .setCustomer(customer.getId())
-          .addAllExpand(Arrays.asList("latest_invoice.payment_intent", "pending_setup_intent"))
+          .addAllExpand(Arrays.asList("latest_invoice.confirmation_secret", "pending_setup_intent"))
           .build();
 
         Subscription subscription = Subscription.create(subCreateParams);
@@ -328,17 +329,18 @@ public class Server {
         );
         Customer customer = Customer.retrieve(postBody.getCustomerId());
 
+        String attachedPaymentMethodId;
         try {
           // Set the default payment method on the customer
           PaymentMethod pm = PaymentMethod.retrieve(
             postBody.getPaymentMethodId()
           );
-          pm.attach(
+          attachedPaymentMethodId = pm.attach(
             PaymentMethodAttachParams
               .builder()
               .setCustomer(customer.getId())
               .build()
-          );
+          ).getId();
         } catch (CardException e) {
           // Since it's a decline, CardException will be caught
           Map<String, String> responseErrorMessage = new HashMap<>();
@@ -353,7 +355,7 @@ public class Server {
           .setInvoiceSettings(
             CustomerUpdateParams
               .InvoiceSettings.builder()
-              .setDefaultPaymentMethod(postBody.getPaymentMethodId())
+              .setDefaultPaymentMethod(attachedPaymentMethodId)
               .build()
           )
           .build();
@@ -362,7 +364,7 @@ public class Server {
 
         InvoiceRetrieveParams params = InvoiceRetrieveParams
           .builder()
-          .addAllExpand(Arrays.asList("payment_intent"))
+          .addAllExpand(Arrays.asList("confirmation_secret"))
           .build();
 
         Invoice invoice = Invoice.retrieve(
@@ -388,27 +390,19 @@ public class Server {
           postBody.getSubscriptionId()
         );
 
-        InvoiceUpcomingParams invoiceParams = InvoiceUpcomingParams
+        InvoiceCreatePreviewParams invoiceParams = InvoiceCreatePreviewParams
           .builder()
           .setCustomer(postBody.getCustomerId())
           .setSubscription(postBody.getSubscriptionId())
-          .addSubscriptionItem(
-            InvoiceUpcomingParams
-              .SubscriptionItem.builder()
+          .setSubscriptionDetails(InvoiceCreatePreviewParams.SubscriptionDetails.builder()
+            .addItem(InvoiceCreatePreviewParams.SubscriptionDetails.Item.builder()
               .setId(subscription.getItems().getData().get(0).getId())
-              .setDeleted(true)
-              .setClearUsage(true)
-              .build()
-          )
-          .addSubscriptionItem(
-            InvoiceUpcomingParams
-              .SubscriptionItem.builder()
               .setPrice(dotenv.get(postBody.getNewPriceId().toUpperCase()))
-              .build()
-          )
+              .build())
+            .build())
           .build();
 
-        Invoice invoice = Invoice.upcoming(invoiceParams);
+        Invoice invoice = Invoice.createPreview(invoiceParams);
 
         return invoice.toJson();
       }
@@ -453,14 +447,13 @@ public class Server {
             SubscriptionUpdateParams
               .Item.builder()
               .setId(subscription.getItems().getData().get(0).getId())
-              .setPlan(dotenv.get(postBody.getNewPriceId().toUpperCase()))
+              .setPrice(dotenv.get(postBody.getNewPriceId().toUpperCase()))
               .build()
           )
           .setCancelAtPeriodEnd(false)
           .build();
 
-        subscription.update(params);
-        return subscription.toJson();
+        return subscription.update(params).toJson();
       }
     );
 

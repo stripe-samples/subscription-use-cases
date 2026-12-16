@@ -1,21 +1,24 @@
 <?php
-use Slim\Http\Request;
-use Slim\Http\Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+use Psr\Http\Message\ResponseInterface as Response;
+use Slim\Factory\AppFactory;
 use Stripe\Stripe;
 require 'vendor/autoload.php';
 
-$dotenv = Dotenv\Dotenv::create(__DIR__);
+$dotenv = Dotenv\Dotenv::createUnsafeImmutable(__DIR__);
 $dotenv->load();
 
 require './config.php';
 
-$app = new \Slim\App();
+$container = new \DI\Container();
+AppFactory::setContainer($container);
+$app = AppFactory::create();
+$app->addBodyParsingMiddleware();
 
 // Instantiate the logger as a dependency
 $container = $app->getContainer();
-$container['logger'] = function ($c) {
-    $settings = $c->get('settings')['logger'];
-    $logger = new Monolog\Logger($settings['name']);
+$container->set('logger', function ($c) {
+    $logger = new Monolog\Logger('subscriptions');
     $logger->pushProcessor(new Monolog\Processor\UidProcessor());
     $logger->pushHandler(
         new Monolog\Handler\StreamHandler(
@@ -24,10 +27,10 @@ $container['logger'] = function ($c) {
         )
     );
     return $logger;
-};
+});
 
 /* Initialize the Stripe client */
-$container['stripe'] = function ($c) {
+$container->set('stripe', function ($c) {
     // For sample support and debugging. Not required for production:
     \Stripe\Stripe::setAppInfo(
       "stripe-samples/subscription-use-cases/usage-based-subscriptions",
@@ -42,15 +45,16 @@ $container['stripe'] = function ($c) {
       # See https://docs.stripe.com/keys-best-practices and find your
       # keys at https://dashboard.stripe.com/apikeys.
       'api_key' => getenv('STRIPE_SECRET_KEY'),
-      'stripe_version' => '2022-08-01',
+      'stripe_version' => '2026-11-18.endive',
     ]);
 
     return $stripe;
-};
+});
 
 $app->get('/', function (Request $request, Response $response, array $args) {
     // Display checkout page
-    return $response->write(file_get_contents('../../client/index.html'));
+    $response->getBody()->write(file_get_contents('../../client/index.html'));
+    return $response;
 });
 
 $app->get('/config', function (
@@ -69,7 +73,7 @@ $app->post('/create-customer', function (
     array $args
 ) {
     $body = json_decode($request->getBody());
-    $stripe = $this->stripe;
+    $stripe = $this->get('stripe');
 
     // Create a new customer object
     $customer = $stripe->customers->create([
@@ -85,13 +89,10 @@ $app->post('/create-subscription', function (
     array $args
 ) {
     $body = json_decode($request->getBody());
-    $stripe = $this->stripe;
+    $stripe = $this->get('stripe');
 
     try {
-        $payment_method = $stripe->paymentMethods->retrieve(
-            $body->paymentMethodId
-        );
-        $payment_method->attach([
+        $stripe->paymentMethods->attach($body->paymentMethodId, [
             'customer' => $body->customerId,
         ]);
     } catch (Exception $e) {
@@ -113,7 +114,7 @@ $app->post('/create-subscription', function (
                 'price' => getenv($body->priceId),
             ],
         ],
-        'expand' => ['latest_invoice.payment_intent', 'pending_setup_intent'],
+        'expand' => ['latest_invoice.confirmation_secret', 'pending_setup_intent'],
     ]);
 
     return $response->withJson($subscription);
@@ -125,13 +126,10 @@ $app->post('/retry-invoice', function (
     array $args
 ) {
     $body = json_decode($request->getBody());
-    $stripe = $this->stripe;
+    $stripe = $this->get('stripe');
 
     try {
-        $payment_method = $stripe->paymentMethods->retrieve(
-            $body->paymentMethodId
-        );
-        $payment_method->attach([
+        $stripe->paymentMethods->attach($body->paymentMethodId, [
             'customer' => $body->customerId,
         ]);
     } catch (Exception $e) {
@@ -146,7 +144,7 @@ $app->post('/retry-invoice', function (
     ]);
 
     $invoice = $stripe->invoices->retrieve($body->invoiceId, [
-        'expand' => ['payment_intent'],
+        'expand' => ['confirmation_secret'],
     ]);
 
     return $response->withJson($invoice);
@@ -158,25 +156,17 @@ $app->post('/retrieve-upcoming-invoice', function (
     array $args
 ) {
     $body = json_decode($request->getBody());
-    $stripe = $this->stripe;
+    $stripe = $this->get('stripe');
 
     $subscription = $stripe->subscriptions->retrieve($body->subscriptionId);
 
-    $invoice = $stripe->invoices->upcoming([
-        "customer" => $body->customerId,
-        "subscription_prorate" => true,
-        "subscription" => $body->subscriptionId,
-        "subscription_items" => [
-            [
-                'id' => $subscription->items->data[0]->id,
-                'deleted' => true,
-                'clear_usage' => true,
-            ],
-            [
-                'price' => getenv($body->newPriceId),
-                'deleted' => false,
-            ],
-        ],
+    $invoice = $stripe->invoices->createPreview([
+        'customer' => $body->customerId,
+        'subscription' => $body->subscriptionId,
+        'subscription_details' => ['items' => [[
+            'id' => $subscription->items->data[0]->id,
+            'price' => getenv($body->newPriceId),
+        ]]],
     ]);
 
     return $response->withJson($invoice);
@@ -188,10 +178,9 @@ $app->post('/cancel-subscription', function (
     array $args
 ) {
     $body = json_decode($request->getBody());
-    $stripe = $this->stripe;
+    $stripe = $this->get('stripe');
 
-    $subscription = $stripe->subscriptions->retrieve($body->subscriptionId);
-    $subscription->delete();
+    $subscription = $stripe->subscriptions->cancel($body->subscriptionId);
 
     return $response->withJson($subscription);
 });
@@ -202,7 +191,7 @@ $app->post('/update-subscription', function (
     array $args
 ) {
     $body = json_decode($request->getBody());
-    $stripe = $this->stripe;
+    $stripe = $this->get('stripe');
 
     $subscription = $stripe->subscriptions->retrieve($body->subscriptionId);
 
@@ -227,7 +216,7 @@ $app->post('/retrieve-customer-payment-method', function (
     array $args
 ) {
     $body = json_decode($request->getBody());
-    $stripe = $this->stripe;
+    $stripe = $this->get('stripe');
 
     $paymentMethod = $stripe->paymentMethods->retrieve($body->paymentMethodId);
 
@@ -237,7 +226,7 @@ $app->post('/retrieve-customer-payment-method', function (
 $app->post('/webhook', function (Request $request, Response $response) {
     $logger = $this->get('logger');
     $event = $request->getParsedBody();
-    $stripe = $this->stripe;
+    $stripe = $this->get('stripe');
 
     // Parse the message body (and check the signature if possible)
     $webhookSecret = getenv('STRIPE_WEBHOOK_SECRET');

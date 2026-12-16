@@ -84,29 +84,34 @@ function SubscriptionForm({
         return;
       }
 
-      // Handle payment confirmation if needed
-      if (subscription.latest_invoice?.payment_intent) {
-        const { client_secret, status } = subscription.latest_invoice.payment_intent;
-
-        if (status === "requires_action" || status === "requires_payment_method") {
-          const { error: confirmError } = await stripe.confirmCardPayment(client_secret);
-          if (confirmError) {
-            setError(confirmError.message || "Payment confirmation failed");
-            setLoading(false);
-            return;
-          }
-        }
+      const setupIntent = subscription.pending_setup_intent;
+      const invoiceSecret = subscription.latest_invoice?.confirmation_secret?.client_secret;
+      if (setupIntent?.status === "requires_payment_method") {
+        throw new Error("Card setup failed. Try another card.");
+      }
+      if (setupIntent?.status === "requires_action") {
+        const { error } = await stripe.confirmCardSetup(setupIntent.client_secret, {
+          payment_method: paymentMethod.id,
+        });
+        if (error) throw new Error(error.message || "Card setup failed");
+      }
+      if (subscription.status === "incomplete") {
+        if (!invoiceSecret) throw new Error("Missing invoice confirmation secret");
+        const { error } = await stripe.confirmCardPayment(invoiceSecret, {
+          payment_method: paymentMethod.id,
+        });
+        if (error) throw new Error(error.message || "Payment confirmation failed");
       }
 
       onSubscriptionCreated({
         subscriptionId: subscription.id,
         customerId: customer.id,
         priceId,
-        currentPeriodEnd: subscription.current_period_end,
+        currentPeriodEnd: subscription.items.data[0].current_period_end,
         paymentMethodId: paymentMethod.id,
       });
     } catch (err) {
-      setError("An error occurred");
+      setError(err instanceof Error ? err.message : "An error occurred");
       setLoading(false);
     }
   };
@@ -265,7 +270,7 @@ function SubscriptionManager({
         onUpdate({
           ...subscription,
           priceId: newPriceId,
-          currentPeriodEnd: updated.current_period_end,
+          currentPeriodEnd: updated.items.data[0].current_period_end,
         });
       }
     } catch {

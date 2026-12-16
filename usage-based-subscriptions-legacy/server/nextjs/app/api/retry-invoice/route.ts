@@ -25,7 +25,7 @@ export async function POST(request: NextRequest) {
     }
 
     const invoice = await stripe.invoices.retrieve(invoiceId, {
-      expand: ["payment_intent"],
+      expand: ["confirmation_secret"],
     });
 
     return NextResponse.json(invoice);

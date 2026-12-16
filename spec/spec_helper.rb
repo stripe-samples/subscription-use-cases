@@ -116,7 +116,7 @@ Dotenv.load
 # keys at https://dashboard.stripe.com/apikeys.
 Stripe.api_key = ENV['STRIPE_SECRET_KEY']
 Stripe.max_network_retries = 2
-Stripe.api_version = "2022-08-01"
+Stripe.api_version = "2026-11-18.endive"
 
 def server_url
   SERVER_URL

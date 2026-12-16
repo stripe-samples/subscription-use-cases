@@ -1,45 +1,24 @@
-// This code can be run on an interval (e.g., every 24 hours) for each active
-// metered subscription.
-const { v4: uuid } = require('uuid');
+// Report one measured interval for a customer subscribed to a meter-backed price.
 require('dotenv').config({ path: './.env' });
-// Set your secret key. Remember to switch to your live secret key in production!
-// See your keys here: https://dashboard.stripe.com/account/apikeys
-// Don't put any keys in code. Use an environment variable (as shown
-// here) or secrets vault to supply keys to your integration.
-//
-// See https://docs.stripe.com/keys-best-practices and find your
-// keys at https://dashboard.stripe.com/apikeys.
-const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
-// Install uuid from npm
+const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY, {
+  apiVersion: '2026-11-18.endive',
+});
 
-// You need to write some of your own business logic before creating the
-// usage record. Pull a record of a customer from your database
-// and extract the customer's Stripe Subscription Item ID and
-// usage for the day. If you aren't storing subscription item IDs,
-// you can retrieve the subscription and check for subscription items
-// https://stripe.com/docs/api/subscriptions/object#subscription_object-items.
-const subscriptionItemID = '';
-// The usage number you've been keeping track of in your own database for the last 24 hours.
-const usageQuantity = 100;
-
-// The idempotency key allows you to retry this usage record call if it fails.
-const idempotencyKey = uuid();
-const timestamp = parseInt(Date.now() / 1000);
-
-(async function reportUsage() {
-  try {
-    await stripe.subscriptionItems.createUsageRecord(
-      subscriptionItemID,
-      {
-        quantity: usageQuantity,
-        timestamp: timestamp,
-        action: 'set',
-      },
-      {
-        idempotencyKey
-      }
-    );
-  } catch (error) {
-    console.error(`Usage report failed for item ID ${subscriptionItemID} with idempotency key ${idempotencyKey}: ${error.toString()}`);
+async function reportUsage() {
+  const { STRIPE_CUSTOMER_ID, METER_EVENT_NAME, USAGE_EVENT_ID } = process.env;
+  if (!STRIPE_CUSTOMER_ID || !METER_EVENT_NAME || !USAGE_EVENT_ID) {
+    throw new Error('Set STRIPE_CUSTOMER_ID, METER_EVENT_NAME and USAGE_EVENT_ID.');
   }
-})();
+
+  // Use the same stored event ID and value when retrying this interval.
+  await stripe.billing.meterEvents.create({
+    event_name: METER_EVENT_NAME,
+    identifier: USAGE_EVENT_ID,
+    payload: { stripe_customer_id: STRIPE_CUSTOMER_ID, value: '100' },
+  }, { idempotencyKey: USAGE_EVENT_ID });
+}
+
+reportUsage().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

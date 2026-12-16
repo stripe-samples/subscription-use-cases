@@ -12,13 +12,12 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
-	"github.com/stripe/stripe-go/v84"
-	"github.com/stripe/stripe-go/v84/customer"
-	"github.com/stripe/stripe-go/v84/invoice"
-	"github.com/stripe/stripe-go/v84/paymentintent"
-	"github.com/stripe/stripe-go/v84/price"
-	"github.com/stripe/stripe-go/v84/subscription"
-	"github.com/stripe/stripe-go/v84/webhook"
+	"github.com/stripe/stripe-go/v87"
+	"github.com/stripe/stripe-go/v87/customer"
+	"github.com/stripe/stripe-go/v87/invoice"
+	"github.com/stripe/stripe-go/v87/price"
+	"github.com/stripe/stripe-go/v87/subscription"
+	"github.com/stripe/stripe-go/v87/webhook"
 )
 
 func main() {
@@ -148,8 +147,9 @@ func handleCreateSubscription(w http.ResponseWriter, r *http.Request) {
 			},
 		},
 		PaymentBehavior: stripe.String("default_incomplete"),
+		PaymentSettings: &stripe.SubscriptionPaymentSettingsParams{SaveDefaultPaymentMethod: stripe.String("on_subscription")},
 	}
-	subscriptionParams.AddExpand("latest_invoice.payments.data.payment")
+	subscriptionParams.AddExpand("latest_invoice.confirmation_secret")
 	s, err := subscription.New(subscriptionParams)
 
 	if err != nil {
@@ -158,21 +158,17 @@ func handleCreateSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get the PaymentIntent ID from the payments collection and retrieve it separately
-	paymentIntentID := s.LatestInvoice.Payments.Data[0].Payment.PaymentIntent.ID
-	pi, err := paymentintent.Get(paymentIntentID, nil)
-	if err != nil {
-		writeJSON(w, nil, err)
-		log.Printf("paymentintent.Get: %v", err)
-		return
+	var clientSecret *string
+	if s.LatestInvoice != nil && s.LatestInvoice.ConfirmationSecret != nil {
+		clientSecret = stripe.String(s.LatestInvoice.ConfirmationSecret.ClientSecret)
 	}
 
 	writeJSON(w, struct {
 		SubscriptionID string `json:"subscriptionId"`
-		ClientSecret   string `json:"clientSecret"`
+		ClientSecret   *string `json:"clientSecret"`
 	}{
 		SubscriptionID: s.ID,
-		ClientSecret:   pi.ClientSecret,
+		ClientSecret:   clientSecret,
 	}, nil)
 }
 
@@ -348,32 +344,8 @@ func handleWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if event.Type == "invoice.payment_succeeded" {
-		var inv stripe.Invoice
-		err := json.Unmarshal(event.Data.Raw, &inv)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error parsing webhook JSON: %v\n", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-
-		// Get payment intent from the payments collection
-		if len(inv.Payments.Data) > 0 && inv.Payments.Data[0].Payment != nil {
-			pi, _ := paymentintent.Get(
-				inv.Payments.Data[0].Payment.PaymentIntent.ID,
-				nil,
-			)
-
-			// Get subscription ID from parent
-			if inv.Parent != nil && inv.Parent.SubscriptionDetails != nil {
-				params := &stripe.SubscriptionParams{
-					DefaultPaymentMethod: stripe.String(pi.PaymentMethod.ID),
-				}
-				subscription.Update(inv.Parent.SubscriptionDetails.Subscription.ID, params)
-				fmt.Println("Default payment method set for subscription: ", pi.PaymentMethod)
-			}
-		}
+		fmt.Println("Invoice payment succeeded: ", event.ID)
 	}
-	fmt.Println("Payment succeeded for invoice: ", event.ID)
 }
 
 type errResp struct {

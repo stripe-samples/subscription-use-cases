@@ -27,7 +27,8 @@ export async function POST(req: NextRequest) {
         },
       ],
       payment_behavior: "default_incomplete",
-      expand: ["latest_invoice.payment_intent"],
+      payment_settings: { save_default_payment_method: "on_subscription" },
+      expand: ["latest_invoice.confirmation_secret"],
     });
 
     const invoice = subscription.latest_invoice;
@@ -35,14 +36,14 @@ export async function POST(req: NextRequest) {
       throw new Error("Invoice not found");
     }
 
-    const paymentIntent = invoice.payment_intent;
-    if (typeof paymentIntent !== "object" || paymentIntent === null) {
-      throw new Error("Payment intent not found");
+    const confirmationSecret = invoice.confirmation_secret;
+    if (!confirmationSecret) {
+      throw new Error("Confirmation secret not found");
     }
 
     return NextResponse.json({
       subscriptionId: subscription.id,
-      clientSecret: paymentIntent.client_secret,
+      clientSecret: confirmationSecret.client_secret,
     });
   } catch (error) {
     const err = error as Error;

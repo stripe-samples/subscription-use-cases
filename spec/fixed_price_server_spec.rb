@@ -11,9 +11,10 @@ def create_and_confirm_subscription(customer_id, price_id)
     priceId: price_id
   }, customer_id)
   subscription_id = resp["subscriptionId"]
-  subscription = Stripe::Subscription.retrieve(id: subscription_id, expand: ['latest_invoice.payment_intent'])
-  Stripe::PaymentIntent.confirm(subscription.latest_invoice.payment_intent.id, {
+  subscription = Stripe::Subscription.retrieve(id: subscription_id, expand: ['latest_invoice.payments'])
+  Stripe::PaymentIntent.confirm(subscription.latest_invoice.payments.data.first.payment.payment_intent, {
     payment_method: 'pm_card_visa',
+    return_url: 'https://example.com/complete',
   })
   subscription
 end
@@ -72,7 +73,7 @@ RSpec.describe "full integration path" do
       expect(resp).to have_key("subscriptionId")
       subscription_id = resp["subscriptionId"]
 
-      # Returns the latest invoice's payemnt intent's client_secret
+      # Returns the latest invoice's confirmation secret
       expect(resp).to have_key("clientSecret")
       expect(resp["clientSecret"]).to start_with("pi_")
     end
@@ -125,12 +126,11 @@ RSpec.describe "full integration path" do
     it "changes the price on the subscription" do
       customer_id = Stripe::Customer.create.id
       prices = get_json("/config")["prices"]
-      price1_id = prices[0]["id"]
-      price2_id = prices[1]["id"]
+      price1_id = prices.find { |price| price["lookup_key"] == "sample_basic" }.fetch("id")
+      price2_id = prices.find { |price| price["lookup_key"] == "sample_premium" }.fetch("id")
       subscription = create_and_confirm_subscription(customer_id, price1_id)
       items = subscription.items.data
       expect(items.length).to eq(1)
-      old_price = items.first.price.id
 
       resp, status = post_json("/update-subscription", {
         subscriptionId: subscription.id,
@@ -141,14 +141,16 @@ RSpec.describe "full integration path" do
       items = Stripe::Subscription.retrieve(subscription.id).items.data
       expect(items.length).to eq(1)
       new_price = items.first.price.id
-      expect(new_price).not_to eq(old_price)
+      expect(new_price).to eq(price2_id)
     end
   end
 
   describe "/invoice-preview" do
     it "retrieves upcoming invoice for the customer" do
       customer_id = Stripe::Customer.create.id
-      old_price = get_json("/config")["prices"][0]["id"]
+      prices = get_json("/config").fetch("prices")
+      old_price = prices.find { |price| price["lookup_key"] == "sample_basic" }.fetch("id")
+      new_price = prices.find { |price| price["lookup_key"] == "sample_premium" }.fetch("id")
       subscription = create_and_confirm_subscription(customer_id, old_price)
 
       resp = authenticated_get_json(
@@ -161,8 +163,11 @@ RSpec.describe "full integration path" do
 
       expect(invoice).to have_key("status")
       expect(invoice["status"]).to eq("draft")
-      new_price = invoice.dig("lines", "data", 0, "price")
-      expect(new_price).not_to eq(old_price)
+      preview_prices = invoice.fetch("lines").fetch("data").map do |line|
+        price = line.dig("pricing", "price_details", "price")
+        price.is_a?(Hash) ? price.fetch("id") : price
+      end
+      expect(preview_prices).to include(new_price)
     end
   end
 end

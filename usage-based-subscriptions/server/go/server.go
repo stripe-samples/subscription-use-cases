@@ -11,14 +11,13 @@ import (
 	"strconv"
 
 	"github.com/joho/godotenv"
-	"github.com/stripe/stripe-go/v84"
-	"github.com/stripe/stripe-go/v84/billing/meter"
-	"github.com/stripe/stripe-go/v84/customer"
-	"github.com/stripe/stripe-go/v84/price"
-	"github.com/stripe/stripe-go/v84/rawrequest"
-	"github.com/stripe/stripe-go/v84/subscription"
+	"github.com/stripe/stripe-go/v87"
+	"github.com/stripe/stripe-go/v87/billing/meter"
+	"github.com/stripe/stripe-go/v87/customer"
+	"github.com/stripe/stripe-go/v87/price"
+	"github.com/stripe/stripe-go/v87/subscription"
 
-	"github.com/stripe/stripe-go/v84/webhook"
+	"github.com/stripe/stripe-go/v87/webhook"
 )
 
 func main() {
@@ -270,43 +269,22 @@ func handleCreateMeterEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// v2 API support isn't availble in the Stripe Go library yet, so we use the raw request backend
-	b, _ := stripe.GetRawRequestBackend(stripe.APIBackend);
-	c := rawrequest.Client{B: b, Key: os.Getenv("STRIPE_SECRET_KEY")};
-
-	params := &map[string]interface{}{
-		"event_name": req.EventName,
-		"payload": map[string]string{
+	client := stripe.NewClient(stripe.Key)
+	event, err := client.V2BillingMeterEvents.Create(r.Context(), &stripe.V2BillingMeterEventCreateParams{
+		EventName: stripe.String(req.EventName),
+		Payload: map[string]string{
 			"stripe_customer_id": req.CustomerID,
 			"value": strconv.Itoa(req.Value),
 		},
-	}
-
-	content, _ := json.Marshal(params);
-
-	response, err := c.RawRequest(
-		http.MethodPost,
-		"/v2/billing/meter_events",
-		string(content),
-		nil,
-	);
-
-	var responseObject map[string]interface{}
-	json.Unmarshal(response.RawJSON, &responseObject)
-
+	})
 	if err != nil {
-		if stripeErr, ok := err.(*stripe.Error); ok {
-			http.Error(w, constructErrorResponse(stripeErr.Msg), http.StatusBadRequest)
-			log.Printf("meterEvent.New: %v", err)
-		}
+		http.Error(w, constructErrorResponse(err.Error()), http.StatusBadRequest)
 		return
 	}
 
 	writeJSON(w, struct {
-		MeterEvent map[string]interface{} `json:"meterEvent"`
-	}{
-		MeterEvent: responseObject,
-	})
+		MeterEvent *stripe.V2BillingMeterEvent `json:"meterEvent"`
+	}{event})
 }
 
 func handleWebhook(w http.ResponseWriter, r *http.Request) {

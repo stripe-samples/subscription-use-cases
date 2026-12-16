@@ -6,7 +6,7 @@ use DI\Container;
 use Stripe\Stripe;
 require 'vendor/autoload.php';
 
-$dotenv = Dotenv\Dotenv::create(__DIR__);
+$dotenv = Dotenv\Dotenv::createUnsafeImmutable(__DIR__);
 $dotenv->load();
 
 require './config.php';
@@ -16,12 +16,12 @@ $container = new \DI\Container();
 AppFactory::setContainer($container);
 
 $app = AppFactory::create();
+$app->addBodyParsingMiddleware();
 
 // Instantiate the logger as a dependency
 $container = $app->getContainer();
 $container->set('logger', function ($c) {
-    $settings = $c->get('settings')['logger'];
-    $logger = new Monolog\Logger($settings['name']);
+    $logger = new Monolog\Logger('subscriptions');
     $logger->pushProcessor(new Monolog\Processor\UidProcessor());
     $logger->pushHandler(
         new Monolog\Handler\StreamHandler(
@@ -48,7 +48,7 @@ $container->set('stripe', function ($c) {
       # See https://docs.stripe.com/keys-best-practices and find your
       # keys at https://dashboard.stripe.com/apikeys.
       'api_key' => getenv('STRIPE_SECRET_KEY'),
-      'stripe_version' => '2022-08-01',
+      'stripe_version' => '2026-11-18.endive',
     ]);
 
     return $stripe;
@@ -122,12 +122,13 @@ $app->post('/create-subscription', function (
             'price' => $price_id,
         ]],
         'payment_behavior' => 'default_incomplete',
-        'expand' => ['latest_invoice.payment_intent'],
+        'payment_settings' => ['save_default_payment_method' => 'on_subscription'],
+        'expand' => ['latest_invoice.confirmation_secret'],
     ]);
 
     return $response->withJson([
       'subscriptionId' => $subscription->id,
-      'clientSecret' => $subscription->latest_invoice->payment_intent->client_secret
+      'clientSecret' => $subscription->latest_invoice->confirmation_secret->client_secret
     ]);
 });
 
@@ -142,13 +143,13 @@ $app->get('/invoice-preview', function (
     $new_price_lookup_key = strtoupper($request->getQueryParam('newPriceLookupKey'));
     $subscription = $stripe->subscriptions->retrieve($subscription_id);
 
-    $invoice = $stripe->invoices->upcoming([
+    $invoice = $stripe->invoices->createPreview([
         'customer' => $customer_id,
         'subscription' => $subscription_id,
-        'subscription_items' => [[
+        'subscription_details' => ['items' => [[
             'id' => $subscription->items->data[0]->id,
             'price' => getenv($new_price_lookup_key),
-        ]],
+        ]]],
     ]);
 
     return $response->withJson(['invoice' => $invoice]);
@@ -212,7 +213,6 @@ $app->get('/subscriptions', function(
 $app->post('/webhook', function (Request $request, Response $response) {
     $logger = $this->get('logger');
     $event = $request->getParsedBody();
-    $stripe = $this->get('stripe');
 
     // Parse the message body (and check the signature if possible)
     $webhookSecret = getenv('STRIPE_WEBHOOK_SECRET');
@@ -232,60 +232,31 @@ $app->post('/webhook', function (Request $request, Response $response) {
         $event = $request->getParsedBody();
     }
     $type = $event['type'];
-    $object = $event['data']['object'];
 
     // Handle the event
     // Review important events for Billing webhooks
     // https://stripe.com/docs/billing/webhooks
     switch ($type) {
         case 'invoice.paid':
-          if ($object['billing_reason'] == 'subscription_create') {
-            // The subscription automatically activates after successful payment
-            // Set the payment method used to pay the first invoice
-            // as the default payment method for that subscription
-            $subscription_id = $object['subscription'];
-            $payment_intent_id = $object['payment_intent'];
-
-            # Retrieve the payment intent used to pay the subscription
-            $payment_intent = $stripe->paymentIntents->retrieve(
-              $payment_intent_id,
-              []
-            );
-
-            try {
-                $stripe->subscriptions->update(
-                    $subscription_id,
-                    ['default_payment_method' => $payment_intent->payment_method],
-                );
-
-                $logger->info('Default payment method set for subscription:' . $payment_intent->payment_method);
-            } catch (Exception $e) {
-                $logger->info($e->getMessage());
-                $logger->info('️Falied to update the default payment method for subscription: ' . $subscription_id);
-            }
-          };
-
-          // database to reference when a user accesses your service to avoid hitting rate
-          // limits.
-          $logger->info('Invoice paid: ' . $event->id);
+          $logger->info('Invoice paid: ' . $event['id']);
           break;
         case 'invoice.payment_failed':
             // If the payment fails or the customer does not have a valid payment method,
             // an invoice.payment_failed event is sent, the subscription becomes past_due.
             // Use this webhook to notify your user that their payment has
             // failed and to retrieve new card details.
-            $logger->info('Invoice payment failed: ' . $event->id);
+            $logger->info('Invoice payment failed: ' . $event['id']);
             break;
         case 'invoice.finalized':
             // If you want to manually send out invoices to your customers
             // or store them locally to reference to avoid hitting Stripe rate limits.
-            $logger->info('Invoice finalized: ' . $event->id);
+            $logger->info('Invoice finalized: ' . $event['id']);
             break;
         case 'customer.subscription.deleted':
             // handle subscription cancelled automatically based
             // upon your subscription settings. Or if the user
             // cancels it.
-            $logger->info('Subscription canceled: ' . $event->id);
+            $logger->info('Subscription canceled: ' . $event['id']);
             break;
         // ... handle other event types
         default:

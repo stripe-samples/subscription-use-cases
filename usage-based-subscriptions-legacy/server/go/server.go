@@ -10,12 +10,12 @@ import (
 	"os"
 
 	"github.com/joho/godotenv"
-	"github.com/stripe/stripe-go/v72"
-	"github.com/stripe/stripe-go/v72/customer"
-	"github.com/stripe/stripe-go/v72/invoice"
-	"github.com/stripe/stripe-go/v72/paymentmethod"
-	"github.com/stripe/stripe-go/v72/sub"
-	"github.com/stripe/stripe-go/v72/webhook"
+	"github.com/stripe/stripe-go/v87"
+	"github.com/stripe/stripe-go/v87/customer"
+	"github.com/stripe/stripe-go/v87/invoice"
+	"github.com/stripe/stripe-go/v87/paymentmethod"
+	"github.com/stripe/stripe-go/v87/subscription"
+	"github.com/stripe/stripe-go/v87/webhook"
 )
 
 func main() {
@@ -175,14 +175,14 @@ func handleCreateSubscription(w http.ResponseWriter, r *http.Request) {
 		Customer: stripe.String(req.CustomerID),
 		Items: []*stripe.SubscriptionItemsParams{
 			{
-				Plan: stripe.String(os.Getenv(req.PriceID)),
+				Price: stripe.String(os.Getenv(req.PriceID)),
 			},
 		},
 	}
-	subscriptionParams.AddExpand("latest_invoice.payment_intent")
+	subscriptionParams.AddExpand("latest_invoice.confirmation_secret")
 	subscriptionParams.AddExpand("pending_setup_intent")
 
-	s, err := sub.New(subscriptionParams)
+	s, err := subscription.New(subscriptionParams)
 
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -209,7 +209,7 @@ func handleCancelSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s, err := sub.Cancel(req.SubscriptionID, nil)
+	s, err := subscription.Cancel(req.SubscriptionID, nil)
 
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -237,29 +237,27 @@ func handleRetrieveUpcomingInvoice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s, err := sub.Get(req.SubscriptionID, nil)
+	s, err := subscription.Get(req.SubscriptionID, nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		log.Printf("sub.Get: %v", err)
 		return
 	}
-	params := &stripe.InvoiceParams{
-		Customer:     stripe.String(req.CustomerID),
+	params := &stripe.InvoiceCreatePreviewParams{
+		Customer: stripe.String(req.CustomerID),
 		Subscription: stripe.String(req.SubscriptionID),
-		SubscriptionItems: []*stripe.SubscriptionItemsParams{{
-			ID:         stripe.String(s.Items.Data[0].ID),
-			Deleted:    stripe.Bool(true),
-			ClearUsage: stripe.Bool(true),
-		}, {
-			Price:   stripe.String(os.Getenv(req.NewPriceID)),
-			Deleted: stripe.Bool(false),
-		}},
+		SubscriptionDetails: &stripe.InvoiceCreatePreviewSubscriptionDetailsParams{
+			Items: []*stripe.InvoiceCreatePreviewSubscriptionDetailsItemParams{{
+				ID: stripe.String(s.Items.Data[0].ID),
+				Price: stripe.String(os.Getenv(req.NewPriceID)),
+			}},
+		},
 	}
-	in, err := invoice.GetNext(params)
+	in, err := invoice.CreatePreview(params)
 
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		log.Printf("invoice.GetNext: %v", err)
+		log.Printf("invoice.CreatePreview: %v", err)
 		return
 	}
 
@@ -283,7 +281,7 @@ func handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s, err := sub.Get(req.SubscriptionID, nil)
+	s, err := subscription.Get(req.SubscriptionID, nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		log.Printf("sub.Get: %v", err)
@@ -298,7 +296,7 @@ func handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {
 		}},
 	}
 
-	updatedSubscription, err := sub.Update(req.SubscriptionID, params)
+	updatedSubscription, err := subscription.Update(req.SubscriptionID, params)
 
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -361,7 +359,7 @@ func handleRetryInvoice(w http.ResponseWriter, r *http.Request) {
 
 	// Retrieve Invoice
 	invoiceParams := &stripe.InvoiceParams{}
-	invoiceParams.AddExpand("payment_intent")
+	invoiceParams.AddExpand("confirmation_secret")
 	in, err := invoice.Get(
 		req.InvoiceID,
 		invoiceParams,

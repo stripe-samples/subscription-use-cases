@@ -16,20 +16,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const invoice = await stripe.invoices.retrieveUpcoming({
+    const invoice = await stripe.invoices.createPreview({
       customer: customerId,
       subscription: subscriptionId,
-      subscription_items: [
-        {
+      subscription_details: {
+        items: [{
           id: subscription.items.data[0].id,
-          clear_usage: true,
-          deleted: true,
-        },
-        {
           price: actualPriceId,
-          deleted: false,
-        },
-      ],
+        }],
+      },
     });
 
     return NextResponse.json(invoice);
