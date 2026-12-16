@@ -5,9 +5,11 @@
   "require": {
     "slim/slim": "^4.9",
     "vlucas/phpdotenv": "^5.4",
-    "stripe/stripe-php": "^19.2",
+    "stripe/stripe-php": "^23.1",
     "monolog/monolog": "^2.3",
-    "ramsey/uuid": "^4.0"
+    "slim/psr7": "^1.7",
+    "php-di/slim-bridge": "^3.2",
+    "slim/http": "^1.4"
   },
   "scripts": {
     "start": "php -S 0.0.0.0:4242 index.php"

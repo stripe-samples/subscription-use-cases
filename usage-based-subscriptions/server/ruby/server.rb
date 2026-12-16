@@ -13,7 +13,7 @@ Stripe.set_app_info(
   version: '0.0.1',
   url: 'https://github.com/stripe-samples/subscription-use-cases/usage-based-subscriptions'
 )
-Stripe.api_version = '2024-09-30.acacia'
+Stripe.api_version = '2026-11-18.endive'
 # Don't put any keys in code. Use an environment variable (as shown
 # here) or secrets vault to supply keys to your integration.
 #
@@ -21,7 +21,7 @@ Stripe.api_version = '2024-09-30.acacia'
 # keys at https://dashboard.stripe.com/apikeys.
 Stripe.api_key = ENV['STRIPE_SECRET_KEY']
 
-client = Stripe::StripeClient.new(ENV['STRIPE_SECRET_KEY'])
+client = Stripe::StripeClient.new(ENV['STRIPE_SECRET_KEY'], stripe_version: Stripe.api_version)
 
 set :static, true
 set :port, 4242

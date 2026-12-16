@@ -4,7 +4,7 @@ A [Go](https://golang.org) implementation
 
 ## Requirements
 
-- Go
+- Go 1.24 or later
 - [Configured .env file](../../../README.md#env-config)
 
 ## How to run

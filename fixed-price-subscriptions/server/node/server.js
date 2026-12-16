@@ -38,7 +38,7 @@ if (
 }
 
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: '2022-08-01',
+  apiVersion: '2026-11-18.endive',
   appInfo: { // For sample support and debugging, not required for production:
     name: "stripe-samples/subscription-use-cases/fixed-price",
     version: "0.0.1",
@@ -106,12 +106,13 @@ app.post('/create-subscription', async (req, res) => {
         price: priceId,
       }],
       payment_behavior: 'default_incomplete',
-      expand: ['latest_invoice.payment_intent'],
+      payment_settings: { save_default_payment_method: "on_subscription" },
+      expand: ['latest_invoice.confirmation_secret'],
     });
 
     res.send({
       subscriptionId: subscription.id,
-      clientSecret: subscription.latest_invoice.payment_intent.client_secret,
+      clientSecret: subscription.latest_invoice.confirmation_secret.client_secret,
     });
   } catch (error) {
     return res.status(400).send({ error: { message: error.message } });
@@ -126,13 +127,15 @@ app.get('/invoice-preview', async (req, res) => {
     req.query.subscriptionId
   );
 
-  const invoice = await stripe.invoices.retrieveUpcoming({
+  const invoice = await stripe.invoices.createPreview({
     customer: customerId,
     subscription: req.query.subscriptionId,
-    subscription_items: [ {
-      id: subscription.items.data[0].id,
-      price: priceId,
-    }],
+    subscription_details: {
+      items: [{
+        id: subscription.items.data[0].id,
+        price: priceId,
+      }],
+    },
   });
 
   res.send({ invoice });
@@ -141,7 +144,7 @@ app.get('/invoice-preview', async (req, res) => {
 app.post('/cancel-subscription', async (req, res) => {
   // Cancel the subscription
   try {
-    const deletedSubscription = await stripe.subscriptions.del(
+    const deletedSubscription = await stripe.subscriptions.cancel(
       req.body.subscriptionId
     );
 
@@ -207,41 +210,11 @@ app.post(
       return res.sendStatus(400);
     }
 
-    // Extract the object from the event.
-    const dataObject = event.data.object;
-
     // Handle the event
     // Review important events for Billing webhooks
     // https://stripe.com/docs/billing/webhooks
     // Remove comment to see the various objects sent for this sample
     switch (event.type) {
-      case 'invoice.payment_succeeded':
-        if(dataObject['billing_reason'] == 'subscription_create') {
-          // The subscription automatically activates after successful payment
-          // Set the payment method used to pay the first invoice
-          // as the default payment method for that subscription
-          const subscription_id = dataObject['subscription']
-          const payment_intent_id = dataObject['payment_intent']
-
-          // Retrieve the payment intent used to pay the subscription
-          const payment_intent = await stripe.paymentIntents.retrieve(payment_intent_id);
-
-          try {
-            const subscription = await stripe.subscriptions.update(
-              subscription_id,
-              {
-                default_payment_method: payment_intent.payment_method,
-              },
-            );
-
-            console.log("Default payment method set for subscription:" + payment_intent.payment_method);
-          } catch (err) {
-            console.log(err);
-            console.log(`⚠️  Failed to update the default payment method for subscription: ${subscription_id}`);
-          }
-        };
-
-        break;
       case 'invoice.payment_failed':
         // If the payment fails or the customer does not have a valid payment method,
         //  an invoice.payment_failed event is sent, the subscription becomes past_due.

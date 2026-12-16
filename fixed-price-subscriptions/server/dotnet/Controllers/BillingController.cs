@@ -81,22 +81,18 @@ namespace dotnet.Controllers
                     },
                 },
                 PaymentBehavior = "default_incomplete",
+                PaymentSettings = new SubscriptionPaymentSettingsOptions { SaveDefaultPaymentMethod = "on_subscription" },
             };
-            subscriptionOptions.AddExpand("latest_invoice.payments.data.payment");
+            subscriptionOptions.AddExpand("latest_invoice.confirmation_secret");
             var subscriptionService = new SubscriptionService();
             try
             {
                 Subscription subscription = subscriptionService.Create(subscriptionOptions);
 
-                // Get the payment intent ID and retrieve the full PaymentIntent separately
-                var paymentIntentId = subscription.LatestInvoice.Payments.Data[0].Payment.PaymentIntentId;
-                var paymentIntentService = new PaymentIntentService();
-                var paymentIntent = paymentIntentService.Get(paymentIntentId);
-
                 return new SubscriptionCreateResponse
                 {
                   SubscriptionId = subscription.Id,
-                  ClientSecret = paymentIntent.ClientSecret,
+                  ClientSecret = subscription.LatestInvoice?.ConfirmationSecret?.ClientSecret,
                 };
             }
             catch (StripeException e)
@@ -209,43 +205,6 @@ namespace dotnet.Controllers
             {
                 Console.WriteLine($"Something failed {e}");
                 return BadRequest();
-            }
-
-            if (stripeEvent.Type == "invoice.payment_succeeded") {
-              var invoice = stripeEvent.Data.Object as Invoice;
-
-              if(invoice.BillingReason == "subscription_create") {
-                // The subscription automatically activates after successful payment
-                // Set the payment method used to pay the first invoice
-                // as the default payment method for that subscription
-
-                // Get payment intent ID from the payments collection
-                if (invoice.Payments?.Data?.Count > 0 && invoice.Payments.Data[0].Payment != null)
-                {
-                    var paymentIntentId = invoice.Payments.Data[0].Payment.PaymentIntentId;
-
-                    // Retrieve the payment intent used to pay the subscription
-                    var service = new PaymentIntentService();
-                    var paymentIntent = service.Get(paymentIntentId);
-
-                    // Get subscription ID from parent
-                    if (invoice.Parent?.SubscriptionDetails != null)
-                    {
-                        var subscriptionId = invoice.Parent.SubscriptionDetails.SubscriptionId;
-
-                        // Set the default payment method
-                        var options = new SubscriptionUpdateOptions
-                        {
-                          DefaultPaymentMethod = paymentIntent.PaymentMethodId,
-                        };
-                        var subscriptionService = new SubscriptionService();
-                        subscriptionService.Update(subscriptionId, options);
-
-                        Console.WriteLine($"Default payment method set for subscription: {paymentIntent.PaymentMethodId}");
-                    }
-                }
-              }
-              Console.WriteLine($"Payment succeeded for invoice: {stripeEvent.Id}");
             }
 
             if (stripeEvent.Type == "invoice.paid")

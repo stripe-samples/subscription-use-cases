@@ -4,8 +4,8 @@
   "description": "A Stripe sample implementing cards for subscriptions with fixed prices.",
   "require": {
     "slim/slim": "^4.10",
-    "vlucas/phpdotenv": "^3.4",
-    "stripe/stripe-php": "^19.2",
+    "vlucas/phpdotenv": "^5.6",
+    "stripe/stripe-php": "^23.1",
     "monolog/monolog": "^1.17",
     "slim/psr7": "^1.5",
     "php-di/slim-bridge": "^3.2",

@@ -1,9 +1,9 @@
-#! /usr/bin/env python3.6
+#!/usr/bin/env python3
 
 """
 server.py
 Stripe Recipe.
-Python 3.6 or newer required.
+Python 3.9 or newer required.
 """
 
 import stripe
@@ -22,7 +22,7 @@ stripe.set_app_info(
     version='0.0.1',
     url='https://github.com/stripe-samples/subscription-use-cases/usage-based-subscriptions')
 
-stripe.api_version = '2022-08-01'
+stripe.api_version = '2026-11-18.endive'
 # Don't put any keys in code. Use an environment variable (as shown
 # here) or secrets vault to supply keys to your integration.
 #
@@ -60,7 +60,7 @@ def create_customer():
         # At this point, associate the ID of the Customer object with your
         # own internal representation of a customer, if you have one.
         return jsonify(
-            customer=customer,
+            customer=customer.to_dict(),
         )
     except Exception as e:
         return jsonify(error=str(e)), 403
@@ -91,9 +91,9 @@ def createSubscription():
                     'price': os.getenv(data['priceId'])
                 }
             ],
-            expand=['latest_invoice.payment_intent', 'pending_setup_intent'],
+            expand=['latest_invoice.confirmation_secret', 'pending_setup_intent'],
         )
-        return jsonify(subscription)
+        return jsonify(subscription.to_dict())
     except Exception as e:
         return jsonify(error={'message': str(e)}), 200
 
@@ -117,9 +117,9 @@ def retrySubscription():
 
         invoice = stripe.Invoice.retrieve(
             data['invoiceId'],
-            expand=['payment_intent'],
+            expand=['confirmation_secret'],
         )
-        return jsonify(invoice)
+        return jsonify(invoice.to_dict())
     except Exception as e:
         return jsonify(error={'message': str(e)}), 200
 
@@ -132,22 +132,15 @@ def retrieveUpcomingInvoice():
         subscription = stripe.Subscription.retrieve(data['subscriptionId'])
 
         # Retrive the Invoice
-        invoice = stripe.Invoice.upcoming(
+        invoice = stripe.Invoice.create_preview(
             customer=data['customerId'],
             subscription=data['subscriptionId'],
-            subscription_items=[
-                {
-                    'id': subscription['items']['data'][0].id,
-                    'deleted': True,
-                    'clear_usage': True
-                },
-                {
-                    'price': os.getenv(data['newPriceId']),
-                    'deleted': False
-                }
-            ],
+            subscription_details={'items': [{
+                'id': subscription['items']['data'][0].id,
+                'price': os.getenv(data['newPriceId']),
+            }]},
         )
-        return jsonify(invoice)
+        return jsonify(invoice.to_dict())
     except Exception as e:
         return jsonify(error=str(e)), 403
 
@@ -157,9 +150,9 @@ def cancelSubscription():
     data = json.loads(request.data)
     try:
         # Cancel the subscription by deleting it
-        deletedSubscription = stripe.Subscription.delete(
+        deletedSubscription = stripe.Subscription.cancel(
             data['subscriptionId'])
-        return jsonify(deletedSubscription)
+        return jsonify(deletedSubscription.to_dict())
     except Exception as e:
         return jsonify(error=str(e)), 403
 
@@ -178,7 +171,7 @@ def updateSubscription():
                 'price': os.getenv(data['newPriceId']),
             }]
         )
-        return jsonify(updatedSubscription)
+        return jsonify(updatedSubscription.to_dict())
     except Exception as e:
         return jsonify(error=str(e)), 403
 
@@ -190,7 +183,7 @@ def retrieveCustomerPaymentMethod():
         paymentMethod = stripe.PaymentMethod.retrieve(
             data['paymentMethodId'],
         )
-        return jsonify(paymentMethod)
+        return jsonify(paymentMethod.to_dict())
     except Exception as e:
         return jsonify(error=str(e)), 403
 
@@ -211,7 +204,7 @@ def webhook_received():
                 payload=request.data, sig_header=signature, secret=webhook_secret)
             data = event['data']
         except Exception as e:
-            return e
+            return jsonify(error=str(e)), 400
         # Get the type of webhook event sent - used to check the status of PaymentIntents.
         event_type = event['type']
     else:

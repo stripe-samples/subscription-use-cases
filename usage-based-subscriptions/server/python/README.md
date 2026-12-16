@@ -1,8 +1,8 @@
 # Subscriptions with metered usage
 
-## Requirements## Requirements
+## Requirements
 
-- Python 3
+- Python 3.9 or newer
 - [Configured .env file](../../../README.md#env-config)
 
 

@@ -13,10 +13,8 @@ import com.stripe.exception.CardException;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.Customer;
 import com.stripe.model.Event;
-import com.stripe.model.EventDataObjectDeserializer;
 import com.stripe.model.Invoice;
 import com.stripe.model.PaymentMethod;
-import com.stripe.model.PaymentIntent;
 import com.stripe.model.Price;
 import com.stripe.model.PriceCollection;
 import com.stripe.model.StripeObject;
@@ -26,7 +24,6 @@ import com.stripe.net.Webhook;
 import com.stripe.param.CustomerCreateParams;
 import com.stripe.param.CustomerUpdateParams;
 import com.stripe.param.InvoiceCreateParams;
-import com.stripe.param.InvoiceRetrieveParams;
 import com.stripe.param.InvoiceCreatePreviewParams;
 import com.stripe.param.PaymentMethodAttachParams;
 import com.stripe.param.PriceListParams;
@@ -213,7 +210,10 @@ public class Server {
               .build()
           )
           .setPaymentBehavior(SubscriptionCreateParams.PaymentBehavior.DEFAULT_INCOMPLETE)
-          .addAllExpand(Arrays.asList("latest_invoice.payments.data.payment"))
+          .setPaymentSettings(SubscriptionCreateParams.PaymentSettings.builder()
+            .setSaveDefaultPaymentMethod(SubscriptionCreateParams.PaymentSettings.SaveDefaultPaymentMethod.ON_SUBSCRIPTION)
+            .build())
+          .addExpand("latest_invoice.confirmation_secret")
           .build();
 
         Subscription subscription = Subscription.create(subCreateParams);
@@ -222,10 +222,8 @@ public class Server {
         responseData.put("subscriptionId", subscription.getId());
         Invoice latestInvoice = subscription.getLatestInvoiceObject();
 
-        // Retrieve the payment intent ID from the invoice's payments collection
-        String paymentIntentId = latestInvoice.getPayments().getData().get(0).getPayment().getPaymentIntent();
-        PaymentIntent paymentIntent = PaymentIntent.retrieve(paymentIntentId);
-        responseData.put("clientSecret", paymentIntent.getClientSecret());
+        responseData.put("clientSecret", latestInvoice != null && latestInvoice.getConfirmationSecret() != null
+          ? latestInvoice.getConfirmationSecret().getClientSecret() : null);
         return StripeObject.PRETTY_PRINT_GSON.toJson(responseData);
       }
     );
@@ -385,40 +383,8 @@ public class Server {
           return "";
         }
 
-        // Deserialize the nested object inside the event
-        EventDataObjectDeserializer dataObjectDeserializer = event.getDataObjectDeserializer();
-        StripeObject stripeObject = null;
-        if (dataObjectDeserializer.getObject().isPresent()) {
-          stripeObject = dataObjectDeserializer.getObject().get();
-        } else {
-          // Deserialization failed, probably due to an API version mismatch.
-          // Refer to the Javadoc documentation on `EventDataObjectDeserializer` for
-          // instructions on how to handle this case, or return an error here.
-        }
-
         switch (event.getType()) {
           case "invoice.payment_succeeded":
-            Invoice invoice = (Invoice) stripeObject;
-            if(invoice.getBillingReason().equals("subscription_create")) {
-              // The subscription automatically activates after successful payment
-              // Set the payment method used to pay the first invoice
-              // as the default payment method for that subscription
-              String subscriptionId = invoice.getParent().getSubscriptionDetails().getSubscription();
-              String paymentIntentId = invoice.getPayments().getData().get(0).getPayment().getPaymentIntent();
-
-              // Retrieve the payment intent used to pay the subscription
-              PaymentIntent paymentIntent = PaymentIntent.retrieve(paymentIntentId);
-
-              // Set the default payment method
-              Subscription subscription = Subscription.retrieve(subscriptionId);
-              SubscriptionUpdateParams params = SubscriptionUpdateParams
-                .builder()
-                .setDefaultPaymentMethod(paymentIntent.getPaymentMethod())
-                .build();
-              Subscription updatedSubscription = subscription.update(params);
-              System.out.println("Default payment method set for subscription: " + paymentIntent.getPaymentMethod());
-            }
-
             System.out.println("Payment succeeded for invoice: " + event.getId());
 
             break;

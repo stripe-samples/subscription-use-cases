@@ -1,40 +1,41 @@
+//go:build ignore
+
+// Run this standalone reporter with go run report_usage.go.
 package main
 
 import (
-  "github.com/stripe/stripe-go/v72"
-  "github.com/stripe/stripe-go/v72/usagerecord"
+	"context"
+	"log"
+	"os"
+
+	"github.com/joho/godotenv"
+	"github.com/stripe/stripe-go/v87"
 )
 
+func requiredEnv(name string) string {
+	value := os.Getenv(name)
+	if value == "" {
+		log.Fatalf("Set %s before reporting usage", name)
+	}
+	return value
+}
+
 func main() {
-  // Set your secret key. Remember to switch to your live secret key in production!
-  // See your keys here: https://dashboard.stripe.com/account/apikeys
-	// Don't put any keys in code. Use an environment variable (as shown
-	// here) or secrets vault to supply keys to your integration.
-	//
-	// See https://docs.stripe.com/keys-best-practices and find your
-	// keys at https://dashboard.stripe.com/apikeys.
-	stripe.Key = os.Getenv("{{STRIPE_SECRET_KEY}}")
-
-  // This code can be run on an interval (e.g., every 24 hours) for each active
-  // metered subscription.
-
-  // You need to write some of your own business logic before creating the
-  // usage record. Pull a record of a customer from your database
-  // and extract the customer's Stripe Subscription Item ID and
-  // usage for the day. If you aren't storing subscription item IDs,
-  // you can retrieve the subscription and check for subscription items
-  // https://stripe.com/docs/api/subscriptions/object#subscription_object-items.
-  var subscriptionItemId = "{{SUBSCRIPTION_ITEM_ID}}"
-
-  // The usage number you've been keeping track of in your database for the last 24 hours.
-  usageQuantity := int64(100)
-
-  params := &stripe.UsageRecordParams{
-    SubscriptionItem: stripe.String(subscriptionItemId),
-    Quantity: stripe.Int64(usageQuantity),
-    Timestamp: stripe.Int64(time.Now().Unix()),
-    Action: stripe.String(string(stripe.UsageRecordActionSet)),
-  }
-
-  usagerecord.New(params)
+	_ = godotenv.Load()
+	client := stripe.NewClient(requiredEnv("STRIPE_SECRET_KEY"))
+	// Use this interval's measured usage and reuse its identifier when retrying.
+	identifier := requiredEnv("USAGE_EVENT_ID")
+	params := &stripe.BillingMeterEventCreateParams{
+		EventName:  stripe.String(requiredEnv("METER_EVENT_NAME")),
+		Identifier: stripe.String(identifier),
+		Payload: map[string]string{
+			"stripe_customer_id": requiredEnv("STRIPE_CUSTOMER_ID"),
+			"value":              "100",
+		},
+	}
+	params.SetIdempotencyKey(identifier)
+	_, err := client.V1BillingMeterEvents.Create(context.Background(), params)
+	if err != nil {
+		log.Fatal(err)
+	}
 }

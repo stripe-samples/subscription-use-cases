@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- PHP >= 7.1.3
+- PHP >= 7.4
 - Composer
 - [Slim](http://www.slimframework.com/)
 - [Configured .env file](../../../README.md#env-config)

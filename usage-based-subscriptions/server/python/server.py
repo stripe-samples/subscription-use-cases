@@ -1,16 +1,16 @@
-#! /usr/bin/env python3.6
+#!/usr/bin/env python3
 
 """
 server.py
 Stripe Recipe.
-Python 3.6 or newer required.
+Python 3.9 or newer required.
 """
 
-from stripe import StripeError, StripeClient
+from stripe import StripeError, StripeClient, Webhook
 import json
 import os
 
-from flask import Flask, render_template, jsonify, request
+from flask import Flask, jsonify, request
 from dotenv import load_dotenv, find_dotenv
 
 # Setup Stripe python client library
@@ -24,14 +24,15 @@ load_dotenv(find_dotenv())
 stripe_secret_key = os.getenv('STRIPE_SECRET_KEY')
 if stripe_secret_key is None:
     raise ValueError("STRIPE_SECRET_KEY environment variable is not set")
-client = StripeClient(api_key=stripe_secret_key, stripe_version='2024-09-30.acacia')
+client = StripeClient(api_key=stripe_secret_key, stripe_version='2026-11-18.endive')
 
-app = Flask(__name__, static_url_path="")
+static_dir = os.path.join(os.path.dirname(__file__), os.getenv("STATIC_DIR", "../../client/react/public"))
+app = Flask(__name__, static_folder=static_dir, static_url_path="")
 
 
 @app.route('/', methods=['GET'])
 def get_index():
-    return render_template('index.html')
+    return app.send_static_file('index.html')
 
 
 @app.route('/config', methods=['GET'])
@@ -47,7 +48,7 @@ def create_customer():
     data = json.loads(request.data)
     try:
         # Create a new customer object
-        customer = client.customers.create(
+        customer = client.v1.customers.create(
             params={
                 'email': data['email'],
                 'name': data['name'],
@@ -56,7 +57,7 @@ def create_customer():
         # At this point, associate the ID of the Customer object with your
         # own internal representation of a customer, if you have one.
         return jsonify(
-            customer=customer,
+            customer=customer.to_dict(),
         )
     except StripeError as e:
         return jsonify(error={'message':e._message}), 403
@@ -66,7 +67,7 @@ def create_meter():
     # Reads application/json and returns a response
     data = json.loads(request.data)
     try:
-        meter = client.billing.meters.create(
+        meter = client.v1.billing.meters.create(
             params={
                 'display_name': data['displayName'],
                 'event_name': data['eventName'],
@@ -76,7 +77,7 @@ def create_meter():
             }
         )
         return jsonify(
-            meter=meter,
+            meter=meter.to_dict(),
         )
     except StripeError as e:
         return jsonify(error={'message':e._message}), 403
@@ -87,7 +88,7 @@ def create_price():
     data = json.loads(request.data)
     try:
         # Create a new price object
-        price = client.prices.create(
+        price = client.v1.prices.create(
             params={
                 'currency': data['currency'],
                 'unit_amount': data['amount'],
@@ -102,7 +103,7 @@ def create_price():
             }
         )
         return jsonify(
-            price=price,
+            price=price.to_dict(),
         )
     except StripeError as e:
         return jsonify(error={'message':e._message}), 403
@@ -113,7 +114,7 @@ def createSubscription():
     try:
 
         # Create the subscription
-        subscription = client.subscriptions.create(
+        subscription = client.v1.subscriptions.create(
             params={
                 'customer': data['customerId'],
                 'items': [
@@ -125,7 +126,7 @@ def createSubscription():
             }
         )
         return jsonify(
-            subscription=subscription,
+            subscription=subscription.to_dict(),
         )
     except Exception as e:
         return jsonify(error={'message': str(e)}), 200
@@ -145,7 +146,7 @@ def create_meter_event():
             }
         )
         return jsonify(
-            meterEvent=meterEvent,
+            meterEvent=meterEvent.to_dict(),
         )
     except StripeError as e:
         return jsonify(error={'message':e._message}), 403
@@ -162,7 +163,7 @@ def webhook_received():
         # Retrieve the event by verifying the signature using the raw body and secret if webhook signing is configured.
         signature = request.headers.get('stripe-signature')
         try:
-            event = stripe.Webhook.construct_event(
+            event = Webhook.construct_event(
                 payload=request.data, sig_header=signature, secret=webhook_secret)
             data = event['data']
         except Exception as e:

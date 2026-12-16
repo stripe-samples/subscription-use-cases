@@ -298,80 +298,29 @@ function handleCardSetupRequired({
 }
 
 
-function handlePaymentThatRequiresCustomerAction({
-  subscription,
-  invoice,
-  priceId,
-  paymentMethodId,
-  isRetry,
-}) {
-  // If it's a first payment attempt, the payment intent is on the subscription latest invoice.
-  // If it's a retry, the payment intent will be on the invoice itself.
-  let paymentIntent = invoice
-    ? invoice.payment_intent
-    : subscription.latest_invoice.payment_intent;
+async function handlePaymentThatRequiresCustomerAction(context) {
+  const { subscription, invoice, paymentMethodId, isRetry } = context;
+  const latestInvoice = invoice || subscription.latest_invoice;
+  const clientSecret = latestInvoice?.confirmation_secret?.client_secret;
+  // Metered subscriptions can start without an amount due.
+  if (!clientSecret) return context;
 
-  if (!paymentIntent)
-    return { subscription, priceId, paymentMethodId };
-
+  const result = await stripe.retrievePaymentIntent(clientSecret);
+  if (result.error) throw result;
   if (
-    paymentIntent.status === 'requires_action' ||
-    (isRetry === true && paymentIntent.status === 'requires_payment_method')
+    result.paymentIntent.status === 'requires_action' ||
+    (isRetry && result.paymentIntent.status === 'requires_payment_method')
   ) {
-    return stripe
-      .confirmCardPayment(paymentIntent.client_secret, {
-        payment_method: paymentMethodId,
-      })
-      .then((result) => {
-        if (result.error) {
-          // start code flow to handle updating the payment details
-          // Display error message in your UI.
-          // The card was declined (i.e. insufficient funds, card has expired, etc)
-          throw result;
-        } else {
-          if (result.paymentIntent.status === 'succeeded') {
-            // There's a risk of the customer closing the window before callback
-            // execution. To handle this case, set up a webhook endpoint and
-            // listen to invoice.paid. This webhook endpoint returns an Invoice.
-            return {
-              priceId: priceId,
-              subscription: subscription,
-              invoice: invoice,
-              paymentMethodId: paymentMethodId,
-            };
-          }
-        }
-      });
-  } else {
-    // No customer action needed
-    return { subscription, priceId, paymentMethodId };
-  }
-}
-
-function handleRequiresPaymentMethod({
-  subscription,
-  paymentMethodId,
-  priceId,
-}) {
-  if (subscription.status === 'active') {
-    // subscription is active, no customer actions required.
-    return { subscription, priceId, paymentMethodId };
-  } else if (
-    subscription.latest_invoice.payment_intent.status ===
-    'requires_payment_method'
-  ) {
-    // Using localStorage to store the state of the retry here
-    // (feel free to replace with what you prefer)
-    // Store the latest invoice ID and status
-    localStorage.setItem('latestInvoiceId', subscription.latest_invoice.id);
-    localStorage.setItem(
-      'latestInvoicePaymentIntentStatus',
-      subscription.latest_invoice.payment_intent.status
-    );
+    const confirmation = await stripe.confirmCardPayment(clientSecret, {
+      payment_method: paymentMethodId,
+    });
+    if (confirmation.error) throw confirmation;
+  } else if (result.paymentIntent.status === 'requires_payment_method') {
+    localStorage.setItem('latestInvoiceId', latestInvoice.id);
+    localStorage.setItem('latestInvoicePaymentIntentStatus', result.paymentIntent.status);
     throw { error: { message: 'Your card was declined.' } };
-  } else {
-    return { subscription, priceId, paymentMethodId };
   }
+  return context;
 }
 
 function onSubscriptionComplete(result) {
@@ -426,10 +375,6 @@ function createSubscription(customerId, paymentMethodId, priceId) {
       // Eg: 2FA for cards.
       .then(handleCardSetupRequired)
       .then(handlePaymentThatRequiresCustomerAction)
-      // If attaching this card to a Customer object succeeds,
-      // but attempts to charge the customer fail. You will
-      // get a requires_payment_method error.
-      .then(handleRequiresPaymentMethod)
       // No more actions required. Provision your service for the user.
       .then(onSubscriptionComplete)
       .catch((error) => {
@@ -504,7 +449,7 @@ function retrieveUpcomingInvoice(customerId, subscriptionId, newPriceId) {
     body: JSON.stringify({
       customerId: customerId,
       subscriptionId: subscriptionId,
-      newPriceId: newPriceId,
+      newPriceId: newPriceId.toUpperCase(),
     }),
   })
     .then((response) => {
@@ -668,7 +613,7 @@ function onSubscriptionSampleDemoComplete({
   let customerId;
   if (subscription) {
     subscriptionId = subscription.id;
-    currentPeriodEnd = subscription.current_period_end;
+    currentPeriodEnd = subscription.items.data[0].current_period_end;
     if (typeof subscription.customer === 'object') {
       customerId = subscription.customer.id;
     } else {
@@ -676,7 +621,7 @@ function onSubscriptionSampleDemoComplete({
     }
   } else {
     const params = new URLSearchParams(document.location.search.substring(1));
-    subscriptionId = invoice.subscription;
+    subscriptionId = invoice.parent.subscription_details.subscription;
     currentPeriodEnd = params.get('currentPeriodEnd');
     customerId = invoice.customer;
   }

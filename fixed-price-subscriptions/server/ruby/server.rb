@@ -7,6 +7,7 @@ require './config_helper.rb'
 
 # Replace if using a different env file or config
 Dotenv.load
+Stripe.api_version = '2026-11-18.endive'
 ConfigHelper.check_env!
 
 # For sample support and debugging, not required for production:
@@ -15,7 +16,6 @@ Stripe.set_app_info(
   version: '0.0.2',
   url: 'https://github.com/stripe-samples/subscription-use-cases/fixed-price'
 )
-Stripe.api_version = '2022-08-01'
 # Don't put any keys in code. Use an environment variable (as shown
 # here) or secrets vault to supply keys to your integration.
 #
@@ -85,7 +85,7 @@ post '/create-subscription' do
 
   # Create the subscription. Note we're using
   # expand here so that the API will return the Subscription's related
-  # latest invoice, and that latest invoice's payment_intent
+  # latest invoice, and that latest invoice's confirmation_secret
   # so we can collect payment information and confirm the payment on the front end.
   subscription = Stripe::Subscription.create(
     customer: customer_id,
@@ -93,10 +93,11 @@ post '/create-subscription' do
       price: price_id,
     }],
     payment_behavior: 'default_incomplete',
-    expand: ['latest_invoice.payment_intent']
+    payment_settings: {save_default_payment_method: 'on_subscription'},
+    expand: ['latest_invoice.confirmation_secret']
   )
 
-  { subscriptionId: subscription.id, clientSecret: subscription.latest_invoice.payment_intent.client_secret }.to_json
+  { subscriptionId: subscription.id, clientSecret: subscription.latest_invoice.confirmation_secret.client_secret }.to_json
 end
 
 get '/subscriptions' do
@@ -162,13 +163,15 @@ get '/invoice-preview' do
   # we're updating.
   subscription = Stripe::Subscription.retrieve(params['subscriptionId'])
 
-  invoice = Stripe::Invoice.upcoming(
+  invoice = Stripe::Invoice.create_preview(
     customer: customer_id,
     subscription: params['subscriptionId'],
-    subscription_items: [{
-      id: subscription.items.data[0].id,
-      price: ENV[params['newPriceLookupKey'].upcase],
-    }]
+    subscription_details: {
+      items: [{
+        id: subscription.items.data[0].id,
+        price: ENV[params['newPriceLookupKey'].upcase],
+      }]
+    }
   )
 
   { invoice: invoice }.to_json
@@ -206,22 +209,6 @@ post '/webhook' do
   data_object = data['object']
 
   if event.type == 'invoice.payment_succeeded'
-    if data_object['billing_reason'] == 'subscription_create'
-      # The subscription automatically activates after successful payment
-      # Set the payment method used to pay the first invoice
-      # as the default payment method for that subscription
-      subscription_id = data_object['subscription']
-      payment_intent_id = data_object['payment_intent']
-
-      # Retrieve the payment intent used to pay the subscription
-      payment_intent = Stripe::PaymentIntent.retrieve(payment_intent_id)
-
-      # Set the default payment method
-      Stripe::Subscription.update(subscription_id, default_payment_method: payment_intent.payment_method)
-
-      puts "Default payment method set for subscription: #{payment_intent.payment_method}"
-    end
-
     puts "Payment succeeded for invoice: #{event.id}"
   end
 

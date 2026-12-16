@@ -1,6 +1,6 @@
-#! /usr/bin/env python3.6
+#!/usr/bin/env python3
 """
-Python 3.6 or newer required.
+Python 3.9 or newer required.
 """
 import stripe
 import json
@@ -18,7 +18,7 @@ stripe.set_app_info(
     version='0.0.1',
     url='https://github.com/stripe-samples/subscription-use-cases/fixed-price')
 
-stripe.api_version = '2022-08-01'
+stripe.api_version = '2026-11-18.endive'
 # Don't put any keys in code. Use an environment variable (as shown
 # here) or secrets vault to supply keys to your integration.
 #
@@ -52,7 +52,7 @@ def get_config():
 
     return jsonify(
         publishableKey=os.getenv('STRIPE_PUBLISHABLE_KEY'),
-        prices=prices.data,
+        prices=[price.to_dict() for price in prices.data],
     )
 
 
@@ -66,7 +66,7 @@ def create_customer():
 
         # At this point, associate the ID of the Customer object with your
         # own internal representation of a customer, if you have one.
-        resp = jsonify(customer=customer)
+        resp = jsonify(customer=customer.to_dict())
 
         # We're simulating authentication here by storing the ID of the customer
         # in a cookie.
@@ -93,11 +93,6 @@ def create_subscription():
     price_id = data['priceId']
 
     try:
-        # Create the subscription. Note we're using
-        # expand here so that the API will return the Subscription's related
-        # latest invoice, and that latest invoice's payment_intent
-        # so we can collect payment information and confirm the payment on the front end.
-
         # Create the subscription
         subscription = stripe.Subscription.create(
             customer=customer_id,
@@ -105,12 +100,13 @@ def create_subscription():
                 'price': price_id,
             }],
             payment_behavior='default_incomplete',
-            expand=['latest_invoice.payment_intent'],
+            payment_settings={'save_default_payment_method': 'on_subscription'},
+            expand=['latest_invoice.confirmation_secret'],
         )
-        return jsonify(subscriptionId=subscription.id, clientSecret=subscription.latest_invoice.payment_intent.client_secret)
+        return jsonify(subscriptionId=subscription.id, clientSecret=subscription.latest_invoice.confirmation_secret.client_secret)
 
     except Exception as e:
-        return jsonify(error={'message': e.user_message}), 400
+        return jsonify(error={'message': str(e)}), 400
 
 
 @app.route('/cancel-subscription', methods=['POST'])
@@ -118,8 +114,8 @@ def cancel_subscription():
     data = json.loads(request.data)
     try:
         # Cancel the subscription by deleting it
-        deletedSubscription = stripe.Subscription.delete(data['subscriptionId'])
-        return jsonify(subscription=deletedSubscription)
+        deletedSubscription = stripe.Subscription.cancel(data['subscriptionId'])
+        return jsonify(subscription=deletedSubscription.to_dict())
     except Exception as e:
         return jsonify(error=str(e)), 403
 
@@ -137,7 +133,7 @@ def list_subscriptions():
             status='all',
             expand=['data.default_payment_method']
         )
-        return jsonify(subscriptions=subscriptions)
+        return jsonify(subscriptions=subscriptions.to_dict())
     except Exception as e:
         return jsonify(error=str(e)), 403
 
@@ -156,15 +152,15 @@ def preview_invoice():
         subscription = stripe.Subscription.retrieve(subscription_id)
 
         # Retrive the Invoice
-        invoice = stripe.Invoice.upcoming(
+        invoice = stripe.Invoice.create_preview(
             customer=customer_id,
             subscription=subscription_id,
-            subscription_items=[{
+            subscription_details={'items': [{
                 'id': subscription['items']['data'][0].id,
-                'price': os.getenv(new_price_lookup_key),
-            }],
+                'price': os.getenv(new_price_lookup_key.upper()),
+            }]},
         )
-        return jsonify(invoice=invoice)
+        return jsonify(invoice=invoice.to_dict())
     except Exception as e:
         return jsonify(error=str(e)), 403
 
@@ -182,7 +178,7 @@ def update_subscription():
                 'price': os.getenv(data['newPriceLookupKey'].upper()),
             }]
         )
-        return jsonify(update_subscription)
+        return jsonify(update_subscription.to_dict())
     except Exception as e:
         return jsonify(error=str(e)), 403
 
@@ -200,53 +196,32 @@ def webhook_received():
         try:
             event = stripe.Webhook.construct_event(
                 payload=request.data, sig_header=signature, secret=webhook_secret)
-            data = event['data']
         except Exception as e:
-            return e
+            return jsonify(error=str(e)), 400
         event_type = event['type']
     else:
-        data = request_data['data']
-        event_type = request_data['type']
+        event = request_data
+        event_type = event['type']
 
-    data_object = data['object']
-
-    if event_type == 'invoice.payment_succeeded':
-        if data_object['billing_reason'] == 'subscription_create':
-            # The subscription automatically activates after successful payment
-            # Set the payment method used to pay the first invoice
-            # as the default payment method for that subscription
-            subscription_id = data_object['subscription']
-            payment_intent_id = data_object['payment_intent']
-
-            # Retrieve the payment intent used to pay the subscription
-            payment_intent = stripe.PaymentIntent.retrieve(payment_intent_id)
-
-            # Set the default payment method
-            stripe.Subscription.modify(
-              subscription_id,
-              default_payment_method=payment_intent.payment_method
-            )
-
-            print("Default payment method set for subscription:" + payment_intent.payment_method)
-    elif event_type == 'invoice.payment_failed':
+    if event_type == 'invoice.payment_failed':
         # If the payment fails or the customer does not have a valid payment method,
         # an invoice.payment_failed event is sent, the subscription becomes past_due.
         # Use this webhook to notify your user that their payment has
         # failed and to retrieve new card details.
         # print(data)
-        print('Invoice payment failed: %s', event.id)
+        print('Invoice payment failed: %s', event['id'])
 
     elif event_type == 'invoice.finalized':
         # If you want to manually send out invoices to your customers
         # or store them locally to reference to avoid hitting Stripe rate limits.
         # print(data)
-        print('Invoice finalized: %s', event.id)
+        print('Invoice finalized: %s', event['id'])
 
     elif event_type == 'customer.subscription.deleted':
         # handle subscription cancelled automatically based
         # upon your subscription settings. Or if the user cancels it.
         # print(data)
-        print('Subscription canceled: %s', event.id)
+        print('Subscription canceled: %s', event['id'])
 
     return jsonify({'status': 'success'})
 
